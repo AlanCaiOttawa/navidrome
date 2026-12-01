@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/Masterminds/squirrel"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
@@ -59,6 +60,34 @@ var _ = Describe("PlaylistTrackRepository", func() {
 		})
 	})
 
+	Describe("user id with a quote", func() {
+		var quoteCtx context.Context
+		var quoteRepo model.PlaylistTrackRepository
+
+		BeforeEach(func() {
+			quoteCtx = quoteUserCtx(ctx)
+			mfRepo := NewMediaFileRepository(GetDBXBuilder())
+			Expect(mfRepo.SetRating(quoteCtx, 4, songRadioactivity.ID)).To(Succeed())
+			DeferCleanup(func() { _ = mfRepo.SetRating(quoteCtx, 0, songRadioactivity.ID) })
+			quoteRepo = NewPlaylistRepository(GetDBXBuilder()).Tracks(quoteCtx, plsBest.ID, true)
+		})
+
+		It("reads the user's own rating in GetAll", func() {
+			tracks, err := quoteRepo.GetAll(quoteCtx, model.QueryOptions{Sort: "id"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tracks).To(HaveLen(2))
+			Expect(tracks[1].MediaFileID).To(Equal(songRadioactivity.ID))
+			Expect(tracks[1].Rating).To(Equal(4))
+		})
+
+		It("reads the user's own rating in Read", func() {
+			track, err := quoteRepo.Read(quoteCtx, "2")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(track.MediaFileID).To(Equal(songRadioactivity.ID))
+			Expect(track.Rating).To(Equal(4))
+		})
+	})
+
 	Describe("CountAll", func() {
 		It("returns the number of tracks in the playlist", func() {
 			Expect(repo.CountAll(ctx)).To(Equal(int64(2)))
@@ -78,6 +107,29 @@ var _ = Describe("PlaylistTrackRepository", func() {
 		It("honors Max and Offset", func() {
 			Expect(repo.GetMediaFileIDs(ctx, model.QueryOptions{Sort: "id", Max: 1, Offset: 1})).
 				To(Equal([]string{songRadioactivity.ID}))
+		})
+	})
+
+	Describe("GetPositionIDs", func() {
+		It("leaves out missing tracks when filtered on missing", func() {
+			mfRepo := NewMediaFileRepository(GetDBXBuilder())
+			gone := mf(model.MediaFile{ID: "pls-missing-track", Title: "Gone Track", ArtistID: artistKraftwerk.ID,
+				Artist: artistKraftwerk.Name, AlbumID: "pls-missing-album", Album: "Gone Album", Path: p("gone/track.mp3")})
+			Expect(mfRepo.Put(ctx, &gone)).To(Succeed())
+			DeferCleanup(func() { _ = mfRepo.Delete(ctx, gone.ID) })
+
+			plsRepo := NewPlaylistRepository(GetDBXBuilder())
+			pls := model.Playlist{Name: "With missing", OwnerID: adminUser.ID, OwnerName: adminUser.UserName}
+			Expect(plsRepo.Put(ctx, &pls)).To(Succeed())
+			DeferCleanup(func() { _ = plsRepo.Delete(ctx, pls.ID) })
+			tracks := plsRepo.Tracks(ctx, pls.ID, false)
+			Expect(tracks.Add(ctx, []string{gone.ID, songRadioactivity.ID})).To(Equal(2))
+			Expect(mfRepo.MarkMissing(ctx, true, &gone)).To(Succeed())
+
+			Expect(tracks.GetPositionIDs(ctx, model.QueryOptions{Sort: "id"})).
+				To(Equal([]string{"1", "2"}))
+			Expect(tracks.GetPositionIDs(ctx, model.QueryOptions{Sort: "id", Filters: squirrel.Eq{"missing": false}})).
+				To(Equal([]string{"2"}))
 		})
 	})
 

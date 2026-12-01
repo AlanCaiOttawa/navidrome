@@ -128,7 +128,7 @@ func (r *sqlRepository) setSortMappings(mappings map[string]string, tableName ..
 	if len(tableName) > 0 {
 		tn = tableName[0]
 	}
-	if conf.Server.PreferSortTags || conf.Server.EnableNaturalSorting {
+	if conf.Server().PreferSortTags || conf.Server().EnableNaturalSorting {
 		for k, v := range mappings {
 			mappings[k] = mapSortOrder(tn, v)
 		}
@@ -155,13 +155,20 @@ func (r sqlRepository) applyOptions(sq SelectBuilder, options ...model.QueryOpti
 			sq = sq.Offset(uint64(options[0].Offset))
 		}
 		if options[0].Sort != "" {
-			sq = sq.OrderBy(r.buildSortOrder(options[0].Sort, options[0].Order))
+			sort := options[0].Sort
+			// resetSeededRandom has already rewritten "random" to SEEDEDRAND by here.
+			if len(options[0].SortOrders) > 0 && sort != "random" && !strings.HasPrefix(sort, "SEEDEDRAND(") {
+				sq = sq.OrderBy(r.sortWithKeyOrders(sort, options[0].SortOrders))
+			} else {
+				sq = sq.OrderBy(r.buildSortOrder(sort, options[0].Order))
+			}
 		}
 	}
 	return sq
 }
 
 // TODO Change all sortMappings to have a consistent case
+
 func (r sqlRepository) sortMapping(sort string) string {
 	if mapping, _, ok := r.lookupSortMapping(sort); ok {
 		return mapping
@@ -196,8 +203,46 @@ func (r sqlRepository) lookupSortMapping(sort string) (mapping, snakeCased strin
 	return mapping, snakeCased, ok
 }
 
+// sortWithKeyOrders maps each logical sort key, then marks descending keys so that direction
+// applies to every column the mapping expands into. Per-key directions are absolute.
+func (r sqlRepository) sortWithKeyOrders(sort string, orders []string) string {
+	keys := strings.FieldsFunc(sort, splitFunc(','))
+	out := make([]string, 0, len(keys))
+	for i, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		mapped := r.sortMapping(key)
+		if !descendingOrder(i, orders) {
+			out = append(out, mapped)
+			continue
+		}
+		for _, col := range strings.FieldsFunc(mapped, splitFunc(',')) {
+			out = append(out, strings.TrimSpace(col)+" desc")
+		}
+	}
+	return applySortDirection(strings.Join(out, ", "), "")
+}
+
+func descendingOrder(i int, orders []string) bool {
+	if len(orders) == 0 {
+		return false
+	}
+	raw := orders[0]
+	if i < len(orders) {
+		raw = orders[i]
+	}
+	return raw == "desc"
+}
+
 func (r sqlRepository) buildSortOrder(sort, order string) string {
-	sort = r.sortMapping(sort)
+	return applySortDirection(r.sortMapping(sort), order)
+}
+
+// applySortDirection takes an already mapped ORDER BY, so a mapped column that is also a
+// sort key is not expanded a second time.
+func applySortDirection(sort, order string) string {
 	order = strings.ToLower(strings.TrimSpace(order))
 	var reverseOrder string
 	if order == "desc" {
@@ -475,7 +520,7 @@ func (r sqlRepository) queryAllSlice(ctx context.Context, sq SelectBuilder, resp
 // optimizePagination uses a less inefficient pagination, by not using OFFSET.
 // See https://gist.github.com/ssokolow/262503
 func (r sqlRepository) optimizePagination(sq SelectBuilder, options model.QueryOptions) SelectBuilder {
-	if options.Offset > conf.Server.DevOffsetOptimize {
+	if options.Offset > conf.Server().DevOffsetOptimize {
 		sq = sq.RemoveOffset()
 		rowidSq := sq.RemoveColumns().Columns(r.tableName + ".rowid")
 		rowidSq = rowidSq.Limit(uint64(options.Offset))
@@ -490,6 +535,15 @@ func (r sqlRepository) exists(ctx context.Context, cond Sqlizer) (bool, error) {
 	var res struct{ Exist int64 }
 	err := r.queryOne(ctx, existsQuery, &res)
 	return res.Exist > 0, err
+}
+
+// requireRow returns model.ErrNotFound for an unknown id, so a REST update cannot insert a row with a client-picked id.
+func (r sqlRepository) requireRow(ctx context.Context, id string) error {
+	ok, err := r.exists(ctx, Eq{"id": id})
+	if err == nil && !ok {
+		err = model.ErrNotFound
+	}
+	return err
 }
 
 // updateOwned performs an atomic, ownership-restricted update of the row identified by id, for
@@ -603,8 +657,8 @@ func selectUpdateColumns(values map[string]any, colsToUpdate ...string) map[stri
 	}
 
 	delete(updateValues, "created_at")
-	// To avoid updating the media_file birth_time on each scan. Not the best solution, but it works for now
-	// TODO move to mediafile_repository when each repo has its own upsert method
+	// To avoid updating the media_file and album birth_time on each scan. Not the best solution, but it works for now
+	// TODO move to each repository when each repo has its own upsert method
 	delete(updateValues, "birth_time")
 	return updateValues
 }

@@ -249,7 +249,6 @@ const Player = () => {
       // can be opened manually, but route changes must not re-open it.
       mode: isMobilePlayer ? 'mini' : 'full',
       loadAudioErrorPlayNext: false,
-      autoPlayInitLoadPlayList: true,
       clearPriorAudioLists: false,
       showDestroy: true,
       showDownload: false,
@@ -290,6 +289,8 @@ const Player = () => {
         playerState.autoPlay !== false &&
         (playerState.clear || playerState.playIndex === 0),
       clearPriorAudioLists: playerState.clear,
+      // Off for the queue restored at startup, so it does not start by itself
+      autoPlayInitLoadPlayList: playerState.autoPlay !== false,
       extendsContent: (
         <PlayerToolbar id={current.trackId} isRadio={current.isRadio} onLyricsClick={() => setLyricsOpen((open) => !open)} lyricsOpen={lyricsOpen} />
       ),

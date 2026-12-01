@@ -35,7 +35,7 @@ func (p *dbPlaylist) PostScan() error {
 
 func (p dbPlaylist) PostMapArgs(args map[string]any) error {
 	var err error
-	if p.Playlist.IsSmartPlaylist() {
+	if p.IsSmartPlaylist() {
 		args["rules"], err = json.Marshal(p.Playlist.Rules)
 		if err != nil {
 			return fmt.Errorf("invalid criteria expression: %w", err)
@@ -387,10 +387,10 @@ func (r *playlistRepository) tracksQuery(ctx context.Context, query SelectBuilde
 			"library.path as library_path",
 			"library.name as library_name",
 		).
-		LeftJoin("annotation on (" +
-			"annotation.item_id = media_file_id" +
-			" AND annotation.item_type = 'media_file'" +
-			" AND annotation.user_id = '" + userID + "')").
+		LeftJoin("annotation on ("+
+			"annotation.item_id = media_file_id"+
+			" AND annotation.item_type = 'media_file'"+
+			" AND annotation.user_id = ?)", userID).
 		Join("media_file f on f.id = media_file_id").
 		Join("library on f.library_id = library.id").
 		Where(Eq{"playlist_id": id})

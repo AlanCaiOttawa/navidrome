@@ -26,7 +26,7 @@ var _ = Describe("sqlBookmarks", func() {
 
 		It("saves and overrides bookmarks", func() {
 			By("Saving the bookmark")
-			Expect(mr.AddBookmark(ctx, songAntenna.ID, "this is a comment", 123)).To(BeNil())
+			Expect(mr.AddBookmark(ctx, songAntenna.ID, "this is a comment", 123)).To(Succeed())
 
 			bms, err := mr.GetBookmarks(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -42,7 +42,7 @@ var _ = Describe("sqlBookmarks", func() {
 			Expect(updated).To(BeTemporally(">=", created))
 
 			By("Overriding the bookmark")
-			Expect(mr.AddBookmark(ctx, songAntenna.ID, "another comment", 333)).To(BeNil())
+			Expect(mr.AddBookmark(ctx, songAntenna.ID, "another comment", 333)).To(Succeed())
 
 			bms, err = mr.GetBookmarks(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -54,7 +54,7 @@ var _ = Describe("sqlBookmarks", func() {
 			Expect(bms[0].UpdatedAt).To(BeTemporally(">=", updated))
 
 			By("Saving another bookmark")
-			Expect(mr.AddBookmark(ctx, songComeTogether.ID, "one more comment", 444)).To(BeNil())
+			Expect(mr.AddBookmark(ctx, songComeTogether.ID, "one more comment", 444)).To(Succeed())
 			bms, err = mr.GetBookmarks(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(bms).To(HaveLen(2))
@@ -70,6 +70,16 @@ var _ = Describe("sqlBookmarks", func() {
 			Expect(mr.DeleteBookmark(ctx, songComeTogether.ID)).To(Succeed())
 			Expect(mr.GetBookmarks(ctx)).To(BeEmpty())
 		})
+	})
+
+	It("reads the bookmark of a user whose id contains a quote", func() {
+		quoteCtx := quoteUserCtx(ctx)
+		Expect(mr.AddBookmark(quoteCtx, songAntenna.ID, "", 42)).To(Succeed())
+		DeferCleanup(func() { _ = mr.DeleteBookmark(quoteCtx, songAntenna.ID) })
+
+		song, err := mr.Get(quoteCtx, songAntenna.ID)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(song.BookmarkPosition).To(Equal(int64(42)))
 	})
 
 	Describe("library access", func() {
