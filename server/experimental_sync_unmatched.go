@@ -93,7 +93,7 @@ func (s *Server) syncFindUnmatched(ctx context.Context, paths []string) ([]strin
 	}
 	candidates := []string{}
 	for _, abs := range paths {
-		rel, err := filepath.Rel(conf.Server.MusicFolder, abs)
+		rel, err := filepath.Rel(conf.Server().MusicFolder, abs)
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +111,7 @@ func (s *Server) syncFindUnmatched(ctx context.Context, paths []string) ([]strin
 		found[filepath.Clean(mf.AbsolutePath())] = true
 		// The Navidrome index stores library-relative paths. For the
 		// configured single music root, match the normalized relative path too.
-		found[filepath.Clean(filepath.Join(conf.Server.MusicFolder, mf.Path))] = true
+		found[filepath.Clean(filepath.Join(conf.Server().MusicFolder, mf.Path))] = true
 	}
 	missing := []string{}
 	for _, abs := range paths {
@@ -233,7 +233,7 @@ func (s *Server) experimentalSyncResolve(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "select a library-relative song", 400)
 			return
 		}
-		root, err := filepath.EvalSymlinks(conf.Server.MusicFolder)
+		root, err := filepath.EvalSymlinks(conf.Server().MusicFolder)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -275,7 +275,7 @@ func (s *Server) experimentalSyncBrowse(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "administrator required", 403)
 		return
 	}
-	root, err := filepath.EvalSymlinks(conf.Server.MusicFolder)
+	root, err := filepath.EvalSymlinks(conf.Server().MusicFolder)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return

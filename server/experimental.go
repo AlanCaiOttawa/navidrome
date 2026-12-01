@@ -69,7 +69,7 @@ type playlistFolderSetting struct {
 }
 
 func playlistFolderSettingFile() string {
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", "playlist-folder.json")
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", "playlist-folder.json")
 }
 func normalizedPlaylistFolder(folder string) (string, error) {
 	folder = filepath.ToSlash(strings.TrimSpace(folder))
@@ -80,7 +80,7 @@ func normalizedPlaylistFolder(folder string) (string, error) {
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsAny(clean, "*?[]") {
 		return "", fmt.Errorf("invalid folder")
 	}
-	music := conf.Server.MusicFolder
+	music := conf.Server().MusicFolder
 	root, err := filepath.EvalSymlinks(music)
 	if err != nil {
 		return "", fmt.Errorf("music root unavailable: %w", err)
@@ -118,8 +118,10 @@ func LoadExperimentalPlaylistFolder() error {
 	if err != nil {
 		return err
 	}
-	conf.Server.PlaylistsPath = folder
-	conf.Server.AutoImportPlaylists = true
+	conf.Update(func(c *conf.Options) {
+		c.PlaylistsPath = folder
+		c.AutoImportPlaylists = true
+	})
 	return nil
 }
 func (s *Server) experimentalPlaylistFolder(w http.ResponseWriter, req *http.Request) {
@@ -142,7 +144,7 @@ func (s *Server) experimentalPlaylistFolder(w http.ResponseWriter, req *http.Req
 			http.Error(w, "read failed", 500)
 			return
 		}
-		experimentalRespond(w, 200, map[string]any{"folder": saved.Folder, "activeFolder": conf.Server.PlaylistsPath, "restartRequired": saved.Folder != "" && saved.Folder != conf.Server.PlaylistsPath})
+		experimentalRespond(w, 200, map[string]any{"folder": saved.Folder, "activeFolder": conf.Server().PlaylistsPath, "restartRequired": saved.Folder != "" && saved.Folder != conf.Server().PlaylistsPath})
 	case http.MethodPut:
 		req.Body = http.MaxBytesReader(w, req.Body, 4096)
 		var selected playlistFolderSetting
@@ -167,13 +169,13 @@ func (s *Server) experimentalPlaylistFolder(w http.ResponseWriter, req *http.Req
 			http.Error(w, "save failed", 500)
 			return
 		}
-		experimentalRespond(w, 200, map[string]any{"folder": folder, "activeFolder": conf.Server.PlaylistsPath, "restartRequired": true})
+		experimentalRespond(w, 200, map[string]any{"folder": folder, "activeFolder": conf.Server().PlaylistsPath, "restartRequired": true})
 	}
 }
 
 func experimentalFile(userID string) string {
 	hash := sha256.Sum256([]byte(userID))
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", hex.EncodeToString(hash[:])+".json")
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", hex.EncodeToString(hash[:])+".json")
 }
 func readExperimental(file string) (experimentalState, error) {
 	state := experimentalState{Collections: []experimentalCollection{}, Progress: []experimentalPosition{}, RecentSongs: []experimentalRecentSong{}, CatalogueOrders: map[string][]string{}, CataloguePins: []string{}}
@@ -244,7 +246,7 @@ func (s *Server) mountExperimentalRoutes() {
 	s.router.Group(func(r chi.Router) {
 		r.Use(Authenticator(s.ds))
 		r.Use(JWTRefresher)
-		r.Route(path.Join("/", conf.Server.BasePath, "api/experimental"), func(r chi.Router) {
+		r.Route(path.Join("/", conf.Server().BasePath, "api/experimental"), func(r chi.Router) {
 			r.Get("/playlist-folder", s.experimentalPlaylistFolder)
 			r.Get("/collection-folders", s.experimentalCollectionFolders)
 			r.Get("/collection-folder-tree", s.experimentalCollectionFolderTree)
@@ -531,8 +533,8 @@ func (s *Server) mountExperimentalRoutes() {
 // and /m3u-write:rw. Set ND_EXPERIMENTALM3UROOT=/m3u-write.
 func (s *Server) experimentalM3UTarget(r *http.Request) (string, *string, error) {
 	root := os.Getenv("ND_EXPERIMENTALM3UROOT")
-	sourceRoot := filepath.Join(conf.Server.MusicFolder, filepath.FromSlash(conf.Server.PlaylistsPath))
-	if root == "" || conf.Server.PlaylistsPath == "" || !filepath.IsAbs(root) || !filepath.IsAbs(sourceRoot) {
+	sourceRoot := filepath.Join(conf.Server().MusicFolder, filepath.FromSlash(conf.Server().PlaylistsPath))
+	if root == "" || conf.Server().PlaylistsPath == "" || !filepath.IsAbs(root) || !filepath.IsAbs(sourceRoot) {
 		return "", nil, fmt.Errorf("M3U writeback paths not configured")
 	}
 	user, ok := request.UserFrom(r.Context())
@@ -971,13 +973,13 @@ func (s *Server) experimentalM3UFolderStatus(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	root := filepath.Join(conf.Server.MusicFolder, filepath.FromSlash(conf.Server.PlaylistsPath))
+	root := filepath.Join(conf.Server().MusicFolder, filepath.FromSlash(conf.Server().PlaylistsPath))
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		http.Error(w, "playlist folder unavailable", 400)
 		return
 	}
-	musicReal, err := filepath.EvalSymlinks(conf.Server.MusicFolder)
+	musicReal, err := filepath.EvalSymlinks(conf.Server().MusicFolder)
 	if err != nil {
 		http.Error(w, "music folder unavailable", 400)
 		return
@@ -1068,5 +1070,5 @@ func (s *Server) experimentalM3UFolderStatus(w http.ResponseWriter, r *http.Requ
 				Status: "M3U deleted on Synology — still in Navidrome", Missing: true})
 		}
 	}
-	experimentalRespond(w, 200, map[string]any{"folder": conf.Server.PlaylistsPath, "count": len(result), "files": result})
+	experimentalRespond(w, 200, map[string]any{"folder": conf.Server().PlaylistsPath, "count": len(result), "files": result})
 }

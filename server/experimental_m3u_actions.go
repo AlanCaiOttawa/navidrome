@@ -15,7 +15,7 @@ import (
 )
 
 func experimentalM3UFolder() (string, error) {
-	folder := filepath.Clean(filepath.Join(conf.Server.MusicFolder, filepath.FromSlash(conf.Server.PlaylistsPath)))
+	folder := filepath.Clean(filepath.Join(conf.Server().MusicFolder, filepath.FromSlash(conf.Server().PlaylistsPath)))
 	// Verify the folder exists; keep the configured path used by Navidrome's
 	// imported playlist records (which need not be the symlink-resolved path).
 	_, err := filepath.EvalSymlinks(folder)

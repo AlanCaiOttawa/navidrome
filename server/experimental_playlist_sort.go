@@ -39,7 +39,7 @@ type experimentalPlaylistSortEntry struct {
 }
 
 func experimentalPlaylistSortPath() string {
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", "playlist-sort.json")
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", "playlist-sort.json")
 }
 func loadExperimentalPlaylistSort() (map[string]experimentalPlaylistSortRule, error) {
 	b, err := os.ReadFile(experimentalPlaylistSortPath())

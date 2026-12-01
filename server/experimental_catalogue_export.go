@@ -34,11 +34,11 @@ func (s *Server) experimentalCatalogueM3U(w http.ResponseWriter, r *http.Request
 	}
 	// Source path mirrors the configured Synology playlist folder. Paths in the
 	// resulting file are relative to this folder, even when files are nested.
-	playlistFolder := conf.Server.PlaylistsPath
+	playlistFolder := conf.Server().PlaylistsPath
 	if playlistFolder == "" {
 		playlistFolder = "Playlist"
 	}
-	musicRoot := filepath.Clean(conf.Server.MusicFolder)
+	musicRoot := filepath.Clean(conf.Server().MusicFolder)
 	playlistDir := filepath.Clean(filepath.Join(musicRoot, filepath.FromSlash(playlistFolder)))
 	if rel, err := filepath.Rel(musicRoot, playlistDir); err != nil ||
 		rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {

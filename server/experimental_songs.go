@@ -157,7 +157,7 @@ func songWritableTarget(mf *model.MediaFile) (string, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return "", fmt.Errorf("file editing disabled: mount the music library separately as writable and set ND_EXPERIMENTALMUSICWRITEROOT")
 	}
-	originalRoot, err := filepath.EvalSymlinks(conf.Server.MusicFolder)
+	originalRoot, err := filepath.EvalSymlinks(conf.Server().MusicFolder)
 	if err != nil {
 		return "", err
 	}

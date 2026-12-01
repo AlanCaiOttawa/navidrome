@@ -36,11 +36,11 @@ func (s *Server) experimentalPlaylistExportM3U(w http.ResponseWriter, r *http.Re
 
 	// M3U relative paths must resolve from the configured Synology Playlist
 	// folder, NOT the user's browser or the existing playlist's source path.
-	folder := conf.Server.PlaylistsPath
+	folder := conf.Server().PlaylistsPath
 	if folder == "" {
 		folder = "Playlist"
 	}
-	musicRoot := filepath.Clean(conf.Server.MusicFolder)
+	musicRoot := filepath.Clean(conf.Server().MusicFolder)
 	playlistDir := filepath.Clean(filepath.Join(musicRoot, filepath.FromSlash(folder)))
 	dirRel, err := filepath.Rel(musicRoot, playlistDir)
 	if err != nil || dirRel == ".." || strings.HasPrefix(dirRel, ".."+string(filepath.Separator)) || filepath.IsAbs(dirRel) {

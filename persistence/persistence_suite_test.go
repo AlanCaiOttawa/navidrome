@@ -26,7 +26,7 @@ func TestPersistence(t *testing.T) {
 	tests.Init(t, true)
 
 	//os.Remove("./test-123.db")
-	//conf.Server.DbPath = "./test-123.db"
+	//conf.Server().DbPath = "./test-123.db"
 	conf.Update(func(c *conf.Options) { c.DbPath = "file::memory:?cache=shared&_foreign_keys=on" })
 	defer db.Init(t.Context())()
 	log.SetLevel(log.LevelFatal)

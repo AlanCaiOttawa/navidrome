@@ -53,7 +53,7 @@ type syncInspection struct {
 
 func syncStateLocation(id string) string {
 	h := sha256.Sum256([]byte(id))
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", "m3u-sync", hex.EncodeToString(h[:]))
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", "m3u-sync", hex.EncodeToString(h[:]))
 }
 func syncSum(parts []string) string {
 	b, _ := json.Marshal(parts)
@@ -138,7 +138,7 @@ func (s *Server) syncInspect(r *http.Request) (*syncInspection, error) {
 	if !strings.EqualFold(filepath.Ext(pl.Path), ".m3u") {
 		return nil, fmt.Errorf("only .m3u files supported")
 	}
-	folder := filepath.Join(conf.Server.MusicFolder, filepath.FromSlash(conf.Server.PlaylistsPath))
+	folder := filepath.Join(conf.Server().MusicFolder, filepath.FromSlash(conf.Server().PlaylistsPath))
 	rel, err := filepath.Rel(filepath.Clean(folder), filepath.Clean(pl.Path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
 		return nil, fmt.Errorf("playlist outside selected folder")
@@ -247,7 +247,7 @@ func (s *Server) syncInspect(r *http.Request) (*syncInspection, error) {
 }
 func syncParseM3U(sourcePath string, b []byte) ([]string, error) {
 	// Only local paths; reject URLs, directives and paths outside the library.
-	rootReal, err := filepath.EvalSymlinks(conf.Server.MusicFolder)
+	rootReal, err := filepath.EvalSymlinks(conf.Server().MusicFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +373,7 @@ func (s *Server) syncImport(x *syncInspection, ctx context.Context) error {
 	searchPaths := make([]string, 0, len(x.FileTracks)*2)
 	for _, abs := range x.FileTracks {
 		searchPaths = append(searchPaths, abs)
-		if rel, e := filepath.Rel(conf.Server.MusicFolder, abs); e == nil {
+		if rel, e := filepath.Rel(conf.Server().MusicFolder, abs); e == nil {
 			searchPaths = append(searchPaths, filepath.ToSlash(rel))
 		}
 	}
@@ -384,7 +384,7 @@ func (s *Server) syncImport(x *syncInspection, ctx context.Context) error {
 	byPath := map[string]model.MediaFile{}
 	for _, mf := range matches {
 		byPath[filepath.Clean(mf.AbsolutePath())] = mf
-		byPath[filepath.Clean(filepath.Join(conf.Server.MusicFolder, mf.Path))] = mf
+		byPath[filepath.Clean(filepath.Join(conf.Server().MusicFolder, mf.Path))] = mf
 	}
 	ordered := model.MediaFiles{}
 	for _, path := range x.FileTracks {

@@ -44,10 +44,10 @@ type experimentalSyncRun struct {
 }
 
 func experimentalSchedulePath() string {
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", "nightly-sync.json")
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", "nightly-sync.json")
 }
 func experimentalRunPath() string {
-	return filepath.Join(conf.Server.DataFolder.String(), "experimental", "nightly-sync-last-run.json")
+	return filepath.Join(conf.Server().DataFolder.String(), "experimental", "nightly-sync-last-run.json")
 }
 func loadExperimentalSchedule() (experimentalSchedule, error) {
 	cfg := experimentalSchedule{Time: "00:00", Timezone: "America/Toronto"}
@@ -203,7 +203,7 @@ func saveExperimentalRun(run experimentalSyncRun) error {
 	return atomicExperimentalWrite(p, b)
 }
 func (s *Server) runExperimentalNightly(ctx context.Context, run *experimentalSyncRun) {
-	folder := filepath.Join(conf.Server.MusicFolder, filepath.FromSlash(conf.Server.PlaylistsPath))
+	folder := filepath.Join(conf.Server().MusicFolder, filepath.FromSlash(conf.Server().PlaylistsPath))
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		run.Skipped++
