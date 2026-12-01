@@ -22,6 +22,7 @@ import { Artwork } from '../common/Artwork'
 import { playTracks } from '../actions'
 import { makeCatalogue } from './catalogueUtils'
 import { cataloguePlaylistId, loadCatalogueArtistSongs } from './cataloguePlayback'
+import { loadCatalogueAlbumArt } from './catalogueArtwork'
 import { arrangeCatalogueFromM3U, decodeM3U, parseCatalogueM3U } from './catalogueM3UImport'
 
 const preferenceKey = 'nd_catalogue_min_songs'
@@ -62,6 +63,7 @@ export default function Catalogue() {
   const [rawMin, setRawMin] = useState(String(initialMin()))
   const [artistsIndex, setArtistsIndex] = useState(null)
   const [artistSongs, setArtistSongs] = useState([])
+  const [catalogueAlbumArt, setCatalogueAlbumArt] = useState({})
   const [artistLoading, setArtistLoading] = useState(false)
   const [artistError, setArtistError] = useState('')
   const [selectedArtist, setSelectedArtist] = useState(() => {
@@ -219,6 +221,18 @@ export default function Catalogue() {
     }
   }
   const selected = artists.find((artist) => artist.id === selectedArtist)
+  // Resolve actual album records, not individual song-artwork URLs. Album
+  // records also carry the imageHash for 5.16 custom cover overrides.
+  useEffect(() => {
+    let cancelled = false
+    setCatalogueAlbumArt({})
+    if (artistSongs.length) {
+      loadCatalogueAlbumArt(dataProvider, artistSongs)
+        .then((albums) => { if (!cancelled) setCatalogueAlbumArt(albums) })
+        .catch((error) => console.warn('Catalogue album covers unavailable:', error))
+    }
+    return () => { cancelled = true }
+  }, [dataProvider, artistSongs])
   useEffect(() => {
     if (!selected) { setArtistSongs([]); return }
     let cancelled = false
@@ -439,7 +453,7 @@ export default function Catalogue() {
                 <Button size="small" aria-label={`Move ${song.title} down`} disabled={!ordersLoaded || sortSaving || index === orderedSongs.length - 1}
                   style={{ minWidth: 26, padding: 2 }} onClick={() => applySongOrder(index, index + 1)}><ArrowDownwardIcon fontSize="small" /></Button>
               </TableCell>
-              <TableCell><div style={{ width: 42, height: 42 }}><Artwork record={song} square title={song.title} /></div></TableCell>
+              <TableCell><div style={{ width: 42, height: 42 }}><Artwork record={catalogueAlbumArt[String(song.albumId)] || null} square title={song.title} /></div></TableCell>
               <TableCell>{song.title}</TableCell><TableCell>{song.album || '—'}</TableCell>
               <TableCell>{[String(song.suffix || '').toUpperCase(), song.bitDepth ? `${song.bitDepth}-bit` : '',
                 song.sampleRate ? `${Math.round(song.sampleRate / 1000)} kHz` : '',

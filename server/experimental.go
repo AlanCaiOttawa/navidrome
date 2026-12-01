@@ -468,6 +468,54 @@ func (s *Server) mountExperimentalRoutes() {
 				}
 				experimentalRespond(w, 200, state)
 			})
+			// Removing a recent entry deletes only this user's playback history.
+			// It never deletes an album, playlist, catalogue artist or M3U file.
+			r.Delete("/progress", func(w http.ResponseWriter, req *http.Request) {
+				user, ok := request.UserFrom(req.Context())
+				if !ok {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				req.Body = http.MaxBytesReader(w, req.Body, 4096)
+				var value struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&value); err != nil {
+					http.Error(w, "invalid JSON", http.StatusBadRequest)
+					return
+				}
+				if (value.Type != "album" && value.Type != "playlist") || value.ID == "" ||
+					(len(value.ID) > 150 && !(value.Type == "playlist" && strings.HasPrefix(value.ID, "catalogue:") && len(value.ID) <= 512)) {
+					http.Error(w, "invalid history entry", http.StatusBadRequest)
+					return
+				}
+				experimentalMu.Lock()
+				defer experimentalMu.Unlock()
+				file := experimentalFile(user.ID)
+				state, err := readExperimental(file)
+				if err != nil {
+					http.Error(w, "cannot read history", http.StatusInternalServerError)
+					return
+				}
+				kept := make([]experimentalPosition, 0, len(state.Progress))
+				removed := false
+				for _, item := range state.Progress {
+					if item.Type == value.Type && item.ID == value.ID {
+						removed = true
+						continue
+					}
+					kept = append(kept, item)
+				}
+				if removed {
+					state.Progress = kept
+					if err := writeExperimental(file, state); err != nil {
+						http.Error(w, "cannot save history", http.StatusInternalServerError)
+						return
+					}
+				}
+				experimentalRespond(w, http.StatusOK, map[string]any{"removed": removed})
+			})
 			r.Put("/progress", func(w http.ResponseWriter, req *http.Request) {
 				user, ok := request.UserFrom(req.Context())
 				if !ok {

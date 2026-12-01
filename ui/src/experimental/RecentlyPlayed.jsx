@@ -2,17 +2,54 @@ import React, { useEffect, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Title, useDataProvider } from 'react-admin'
 import {
-  Button, ButtonGroup, Card, CardContent, Table, TableBody, TableCell,
+  Button, ButtonGroup, Card, CardContent, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Typography,
 } from '@material-ui/core'
 import PlayArrowIcon from '@material-ui/icons/PlayArrow'
 import ViewModuleIcon from '@material-ui/icons/ViewModule'
 import ViewListIcon from '@material-ui/icons/ViewList'
 import LibraryMusicIcon from '@material-ui/icons/LibraryMusic'
+import DeleteOutlineIcon from '@material-ui/icons/DeleteOutline'
 import { Artwork } from '../common/Artwork'
 import { playTracks } from '../actions'
-import { choosePlayback, readState } from './api'
+import { choosePlayback, readState, removeRecentlyPlayed } from './api'
 import { catalogueArtistId, loadCatalogueArtistSongs } from './cataloguePlayback'
+import { loadCatalogueAlbumArt, distinctCatalogueAlbumIds } from './catalogueArtwork'
+
+// Catalogue entries are virtual playlists: there is no stored playlist cover.
+// Build the same four-tile presentation from the artist’s actual Catalogue songs.
+// Fetch on mount instead of keeping a module-level cache; a changed album
+// cover must appear when returning to this page without restarting the app.
+const catalogueCoverArt = async (dataProvider, artist, order) => {
+  const songs = await loadCatalogueArtistSongs(dataProvider, artist, order)
+  const ids = distinctCatalogueAlbumIds(songs)
+  const byId = await loadCatalogueAlbumArt(dataProvider, songs, 12)
+  return ids.map((id) => byId[id]).filter(Boolean).slice(0, 4)
+}
+
+const CatalogueCover = ({ artist, order, title }) => {
+  const dataProvider = useDataProvider()
+  const [covers, setCovers] = useState([])
+  useEffect(() => {
+    let active = true
+    setCovers([])
+    if (artist) {
+      catalogueCoverArt(dataProvider, artist, order)
+        .then((result) => { if (active) setCovers(result) })
+        .catch((error) => console.warn('Catalogue cover unavailable:', error))
+    }
+    return () => { active = false }
+  }, [dataProvider, artist, order])
+  if (!covers.length) return <div style={{ display: 'flex', alignItems: 'center',
+    justifyContent: 'center', height: '100%', width: '100%' }}><LibraryMusicIcon /></div>
+  return <div style={{ display: 'grid', width: '100%', height: '100%',
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gridTemplateRows: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
+    {Array.from({ length: 4 }, (_, index) => <div key={index} style={{ position: 'relative', overflow: 'hidden' }}>
+      <Artwork record={covers[index % covers.length]} square={false} fit="cover"
+        className="experimental-recent-cover" title={title} />
+    </div>)}
+  </div>
+}
 
 const getRecentView = (type) => {
   try { return window.localStorage.getItem(`nd_recently_played_${type}_view`) === 'list' ? 'list' : 'cover' }
@@ -24,8 +61,11 @@ export default function RecentlyPlayed({ type }) {
   const dispatch = useDispatch()
   const [items, setItems] = useState([])
   const [records, setRecords] = useState({})
+  const [catalogueArtists, setCatalogueArtists] = useState({})
   const [error, setError] = useState('')
   const [playing, setPlaying] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [confirmRemove, setConfirmRemove] = useState(null)
   const [viewModes, setViewModes] = useState(() => ({ album: getRecentView('album'), playlist: getRecentView('playlist') }))
   const viewMode = viewModes[type] || 'cover'
   const changeView = (mode) => {
@@ -47,6 +87,14 @@ export default function RecentlyPlayed({ type }) {
           .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 60)
         if (!active) return
         setItems(next)
+        const catalogueById = {}
+        for (const item of next) {
+          if (!isCatalogue(item)) continue
+          const artistId = catalogueArtistId(item.id)
+          const artist = (state.catalogueIndex || []).find((entry) => entry.id === artistId)
+          if (artist) catalogueById[item.id] = { artist, order: state.catalogueOrders?.[artistId] }
+        }
+        setCatalogueArtists(catalogueById)
         if (!next.length) { setRecords({}); return }
         // Virtual artist catalogues live in the saved index, not the playlist table.
         // Avoid getOne(playlist) for those IDs.
@@ -100,6 +148,24 @@ export default function RecentlyPlayed({ type }) {
     } finally { setPlaying(null) }
   }
 
+  const handleRemove = async () => {
+    if (!confirmRemove || removing !== null) return
+    const item = confirmRemove
+    setRemoving(item.id)
+    setError('')
+    try {
+      await removeRecentlyPlayed(type, item.id)
+      setItems((existing) => existing.filter((entry) => entry.id !== item.id))
+      setRecords((existing) => { const next = { ...existing }; delete next[item.id]; return next })
+      setCatalogueArtists((existing) => { const next = { ...existing }; delete next[item.id]; return next })
+      setConfirmRemove(null)
+    } catch (error) {
+      setError(`Could not remove history entry: ${error?.message || String(error)}`)
+    } finally {
+      setRemoving(null)
+    }
+  }
+
   const title = (item) => records[item.id]?.name || item.name || item.id
   const url = (item) => isCatalogue(item)
     ? `#/catalogue?artist=${encodeURIComponent(catalogueArtistId(item.id))}`
@@ -113,13 +179,18 @@ export default function RecentlyPlayed({ type }) {
     borderRadius: 5, background: 'rgba(128,128,128,.12)', flexShrink: 0 }}>
     {coverRecord(item) ? <Artwork record={coverRecord(item)} square
       className="experimental-recent-cover" title={title(item)} /> : isCatalogue(item) ?
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><LibraryMusicIcon /></div> : null}
+      <CatalogueCover artist={catalogueArtists[item.id]?.artist}
+        order={catalogueArtists[item.id]?.order} title={title(item)} /> : null}
   </div>
   const playButton = (item) => <Button size="small" color="primary"
     startIcon={<PlayArrowIcon />} disabled={playing !== null || !records[item.id]}
     aria-label={`Play ${title(item)}`} onClick={() => handlePlay(item)}>
     {playing === item.id ? 'Loading...' : 'Play'}
   </Button>
+  const removeButton = (item) => <Button size="small" color="secondary"
+    startIcon={<DeleteOutlineIcon />} disabled={removing !== null}
+    aria-label={`Remove ${title(item)} from recently played ${label.toLowerCase()}`}
+    onClick={() => setConfirmRemove(item)}>Remove</Button>
   const lastPlayed = (item) => item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '—'
 
   return <div style={{ padding: 20, maxWidth: 1200 }}>
@@ -150,14 +221,17 @@ export default function RecentlyPlayed({ type }) {
               background: 'rgba(128,128,128,.12)' }}>
               {coverRecord(item) ? <Artwork record={coverRecord(item)} square
                 className="experimental-recent-cover" title={title(item)} /> : isCatalogue(item) ?
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><LibraryMusicIcon fontSize="large" /></div> : null}
+                <CatalogueCover artist={catalogueArtists[item.id]?.artist}
+                  order={catalogueArtists[item.id]?.order} title={title(item)} /> : null}
             </div>
             <Typography variant="body2" noWrap title={title(item)} style={{ marginTop: 7 }}>{title(item)}</Typography>
           </a>
           <Typography variant="caption" color="textSecondary" display="block">
             {lastPlayed(item)}
           </Typography>
-          {playButton(item)}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center' }}>
+            {playButton(item)}{removeButton(item)}
+          </div>
         </CardContent></Card>)}
       </div>
     ) : (
@@ -177,11 +251,25 @@ export default function RecentlyPlayed({ type }) {
               {title(item)}</a></TableCell>
             {type === 'album' && <TableCell>{records[item.id]?.albumArtist || records[item.id]?.artist || '—'}</TableCell>}
             <TableCell>{lastPlayed(item)}</TableCell>
-            <TableCell align="right">{playButton(item)}</TableCell>
+            <TableCell align="right">{playButton(item)} {removeButton(item)}</TableCell>
           </TableRow>)}</TableBody>
         </Table>
       </TableContainer>
     )}
+    <Dialog open={!!confirmRemove} onClose={() => { if (removing === null) setConfirmRemove(null) }}
+      aria-labelledby="remove-recent-title">
+      <DialogTitle id="remove-recent-title">Remove from Recently Played {label}?</DialogTitle>
+      <DialogContent><DialogContentText>
+        Remove “{confirmRemove ? title(confirmRemove) : ''}” from your recently played history?
+        This will not delete the {type}, its music, or any M3U file. Playing it again will add it back.
+      </DialogContentText></DialogContent>
+      <DialogActions>
+        <Button onClick={() => setConfirmRemove(null)} disabled={removing !== null}>Cancel</Button>
+        <Button color="secondary" onClick={handleRemove} disabled={removing !== null}>
+          {removing !== null ? 'Removing...' : 'Remove from history'}
+        </Button>
+      </DialogActions>
+    </Dialog>
     <style>{`.experimental-recent-cover { width: 100%; height: 100%; display: block; object-fit: cover; }`}</style>
   </div>
 }

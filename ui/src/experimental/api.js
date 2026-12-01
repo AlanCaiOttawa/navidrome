@@ -41,6 +41,10 @@ export const saveCollections = async (items) =>
 // Keep the newest snapshot in memory so a context change can flush it immediately.
 let progressWriteQueue = Promise.resolve()
 let latestProgressSnapshot = null
+// Suppress progress writes for an explicitly hidden entry until it is played
+// again. Otherwise the currently active player could immediately recreate it.
+const hiddenProgressKeys = new Set()
+const progressKey = (type, id) => JSON.stringify([type, id])
 const postProgress = (value) =>
   (httpClient(`${url}/progress`, {
     method: 'PUT',
@@ -49,6 +53,7 @@ const postProgress = (value) =>
   })).then((response) => response.json)
 
 export const saveProgress = (value) => {
+  if (hiddenProgressKeys.has(progressKey(value.type, value.id))) return Promise.resolve(null)
   const position = { ...value, recordedAt: value.recordedAt || new Date().toISOString() }
   // Keep failed requests from permanently poisoning the queue.
   const writing = progressWriteQueue.catch(() => {}).then(() => postProgress(position))
@@ -57,7 +62,7 @@ export const saveProgress = (value) => {
 }
 
 export const rememberPlaybackPosition = (value) => {
-  if (value?.id && value?.trackId && Number.isFinite(value.seconds) && value.seconds >= 0) {
+  if (!hiddenProgressKeys.has(progressKey(value?.type, value?.id)) && value?.id && value?.trackId && Number.isFinite(value.seconds) && value.seconds >= 0) {
     latestProgressSnapshot = { ...value, seconds: 0, duration: 0,
       recordedAt: new Date().toISOString() }
   }
@@ -69,9 +74,32 @@ export const flushPlaybackPosition = () => {
   return saveProgress(snapshot)
 }
 
+// Ensure any already queued save completes before deleting the saved entry.
+// Future position updates for the same playback session stay suppressed.
+export const removeRecentlyPlayed = async (type, id) => {
+  const key = progressKey(type, id)
+  hiddenProgressKeys.add(key)
+  try {
+    if (latestProgressSnapshot && progressKey(latestProgressSnapshot.type, latestProgressSnapshot.id) === key) {
+      latestProgressSnapshot = null
+    }
+    await progressWriteQueue.catch(() => {})
+    return (await httpClient(`${url}/progress`, {
+      method: 'DELETE',
+      body: JSON.stringify({ type, id }),
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+    })).json
+  } catch (error) {
+    hiddenProgressKeys.delete(key)
+    throw error
+  }
+}
+
 const contextKey = 'nd-experimental-context'
 const resumeKey = 'nd-experimental-resume'
 export const setPlaybackContext = (type, id, name, resume = null, trackIds = []) => {
+  // Explicitly starting this album/playlist again restores normal tracking.
+  hiddenProgressKeys.delete(progressKey(type, id))
   // Flush the previous album/playlist before replacing its playback context.
   flushPlaybackPosition().catch((error) => console.warn('Previous position not saved:', error))
   sessionStorage.setItem(contextKey, JSON.stringify({ type, id, name, trackIds }))
