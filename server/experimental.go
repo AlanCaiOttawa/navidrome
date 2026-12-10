@@ -31,6 +31,7 @@ type experimentalCollection struct {
 	Albums []string `json:"albums"`
 }
 type experimentalPosition struct {
+	Finished   bool      `json:"finished,omitempty"`
 	Type       string    `json:"type"`
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
@@ -516,6 +517,50 @@ func (s *Server) mountExperimentalRoutes() {
 				}
 				experimentalRespond(w, http.StatusOK, map[string]any{"removed": removed})
 			})
+			// Manually set or clear completion without changing playback position or history order.
+			r.Put("/progress/finished", func(w http.ResponseWriter, req *http.Request) {
+				user, ok := request.UserFrom(req.Context())
+				if !ok {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				req.Body = http.MaxBytesReader(w, req.Body, 4096)
+				var value struct {
+					Type     string `json:"type"`
+					ID       string `json:"id"`
+					Finished *bool  `json:"finished"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&value); err != nil || value.Finished == nil {
+					http.Error(w, "invalid finished status", http.StatusBadRequest)
+					return
+				}
+				if (value.Type != "album" && value.Type != "playlist") || value.ID == "" ||
+					(len(value.ID) > 150 && !(value.Type == "playlist" && strings.HasPrefix(value.ID, "catalogue:") && len(value.ID) <= 512)) {
+					http.Error(w, "invalid history entry", http.StatusBadRequest)
+					return
+				}
+				experimentalMu.Lock()
+				defer experimentalMu.Unlock()
+				file := experimentalFile(user.ID)
+				state, err := readExperimental(file)
+				if err != nil {
+					http.Error(w, "cannot read history", http.StatusInternalServerError)
+					return
+				}
+				for i := range state.Progress {
+					if state.Progress[i].Type != value.Type || state.Progress[i].ID != value.ID {
+						continue
+					}
+					state.Progress[i].Finished = *value.Finished
+					if err := writeExperimental(file, state); err != nil {
+						http.Error(w, "cannot save completion", http.StatusInternalServerError)
+						return
+					}
+					experimentalRespond(w, http.StatusOK, map[string]any{"type": value.Type, "id": value.ID, "finished": *value.Finished})
+					return
+				}
+				http.Error(w, "history entry not found", http.StatusNotFound)
+			})
 			r.Put("/progress", func(w http.ResponseWriter, req *http.Request) {
 				user, ok := request.UserFrom(req.Context())
 				if !ok {
@@ -523,8 +568,12 @@ func (s *Server) mountExperimentalRoutes() {
 					return
 				}
 				req.Body = http.MaxBytesReader(w, req.Body, 16384)
-				var value experimentalPosition
-				err := json.NewDecoder(req.Body).Decode(&value)
+				var payload struct {
+					experimentalPosition
+					TrackIDs []string `json:"trackIds"`
+				}
+				err := json.NewDecoder(req.Body).Decode(&payload)
+				value := payload.experimentalPosition
 				if err != nil && !errors.Is(err, io.EOF) {
 					http.Error(w, "invalid JSON", 400)
 					return
@@ -543,6 +592,12 @@ func (s *Server) mountExperimentalRoutes() {
 					return
 				}
 				value.UpdatedAt = time.Now().UTC()
+				// Playback of the last song counts as Finished, even if it is stopped early.
+				// TrackIDs are request-only and do not alter the stored Resume position.
+				if len(payload.TrackIDs) > 0 && len(payload.TrackIDs) <= 5000 && value.TrackID != "" &&
+					payload.TrackIDs[len(payload.TrackIDs)-1] == value.TrackID {
+					value.Finished = true
+				}
 				experimentalMu.Lock()
 				defer experimentalMu.Unlock()
 				file := experimentalFile(user.ID)
@@ -556,10 +611,14 @@ func (s *Server) mountExperimentalRoutes() {
 				for _, p := range state.Progress {
 					if p.Type != value.Type || p.ID != value.ID {
 						next = append(next, p)
-					} else if p.RecordedAt.After(value.RecordedAt) {
-						// An older request arrived after a newer position. Keep the
-						// position saved later by the player.
-						next[0] = p
+					} else {
+						// Preserve a previously finished entry across subsequent progress saves.
+						value.Finished = value.Finished || p.Finished
+						if p.RecordedAt.After(value.RecordedAt) {
+							// An older request arrived after a newer position.
+							value = p
+						}
+						next[0] = value
 					}
 				}
 				if len(next) > 500 {
@@ -570,7 +629,7 @@ func (s *Server) mountExperimentalRoutes() {
 					http.Error(w, "cannot save", 500)
 					return
 				}
-				experimentalRespond(w, 200, value)
+				experimentalRespond(w, 200, next[0])
 			})
 		})
 	})

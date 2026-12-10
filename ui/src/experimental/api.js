@@ -76,6 +76,16 @@ export const flushPlaybackPosition = () => {
 
 // Ensure any already queued save completes before deleting the saved entry.
 // Future position updates for the same playback session stay suppressed.
+// Wait for in-flight position writes before explicitly changing the Finished flag.
+export const setRecentlyPlayedFinished = async (type, id, finished) => {
+  await progressWriteQueue.catch(() => {})
+  return (await httpClient(`${url}/progress/finished`, {
+    method: 'PUT',
+    body: JSON.stringify({ type, id, finished }),
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+  })).json
+}
+
 export const removeRecentlyPlayed = async (type, id) => {
   const key = progressKey(type, id)
   hiddenProgressKeys.add(key)

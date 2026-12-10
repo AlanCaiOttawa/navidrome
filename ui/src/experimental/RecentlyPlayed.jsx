@@ -10,9 +10,10 @@ import ViewModuleIcon from '@material-ui/icons/ViewModule'
 import ViewListIcon from '@material-ui/icons/ViewList'
 import LibraryMusicIcon from '@material-ui/icons/LibraryMusic'
 import DeleteOutlineIcon from '@material-ui/icons/DeleteOutline'
+import CheckCircleIcon from '@material-ui/icons/CheckCircle'
 import { Artwork } from '../common/Artwork'
 import { playTracks } from '../actions'
-import { choosePlayback, readState, removeRecentlyPlayed } from './api'
+import { choosePlayback, readState, removeRecentlyPlayed, setRecentlyPlayedFinished } from './api'
 import { catalogueArtistId, loadCatalogueArtistSongs } from './cataloguePlayback'
 import { loadCatalogueAlbumArt, distinctCatalogueAlbumIds } from './catalogueArtwork'
 
@@ -65,6 +66,7 @@ export default function RecentlyPlayed({ type }) {
   const [error, setError] = useState('')
   const [playing, setPlaying] = useState(null)
   const [removing, setRemoving] = useState(null)
+  const [updatingFinished, setUpdatingFinished] = useState(null)
   const [confirmRemove, setConfirmRemove] = useState(null)
   const [viewModes, setViewModes] = useState(() => ({ album: getRecentView('album'), playlist: getRecentView('playlist') }))
   const viewMode = viewModes[type] || 'cover'
@@ -166,6 +168,29 @@ export default function RecentlyPlayed({ type }) {
     }
   }
 
+  const handleFinished = async (item) => {
+    if (updatingFinished !== null) return
+    setUpdatingFinished(item.id)
+    setError('')
+    const finished = !item.finished
+    try {
+      await setRecentlyPlayedFinished(type, item.id, finished)
+      setItems((existing) => existing.map((entry) => entry.id === item.id ? { ...entry, finished } : entry))
+    } catch (e) {
+      setError(`Could not update Finished status: ${e?.message || String(e)}`)
+    } finally { setUpdatingFinished(null) }
+  }
+  const finishedBadge = (item) => item.finished ? <span style={{ position: 'absolute', right: 6, top: 6,
+    display: 'flex', background: 'rgba(0,0,0,.65)', color: '#71e59a', borderRadius: '50%', padding: 3 }}
+    title="Finished" aria-label="Finished"><CheckCircleIcon fontSize="small" /></span> : null
+  const finishedButton = (item) => <Button size="small" color={item.finished ? 'primary' : 'default'}
+    startIcon={item.finished ? <CheckCircleIcon /> : undefined}
+    disabled={updatingFinished !== null || removing !== null}
+    aria-label={`${item.finished ? 'Clear Finished' : 'Mark Finished'} for ${title(item)}`}
+    onClick={() => handleFinished(item)}>
+    {updatingFinished === item.id ? 'Saving...' : item.finished ? 'Clear Finished' : 'Mark Finished'}
+  </Button>
+
   const title = (item) => records[item.id]?.name || item.name || item.id
   const url = (item) => isCatalogue(item)
     ? `#/catalogue?artist=${encodeURIComponent(catalogueArtistId(item.id))}`
@@ -176,11 +201,12 @@ export default function RecentlyPlayed({ type }) {
     return type === 'playlist' && record ? { ...record, sync: !!record.sync } : record
   }
   const cover = (item, size) => <div style={{ width: size, height: size, overflow: 'hidden',
-    borderRadius: 5, background: 'rgba(128,128,128,.12)', flexShrink: 0 }}>
+    borderRadius: 5, background: 'rgba(128,128,128,.12)', flexShrink: 0, position: 'relative' }}>
     {coverRecord(item) ? <Artwork record={coverRecord(item)} square
       className="experimental-recent-cover" title={title(item)} /> : isCatalogue(item) ?
       <CatalogueCover artist={catalogueArtists[item.id]?.artist}
         order={catalogueArtists[item.id]?.order} title={title(item)} /> : null}
+    {finishedBadge(item)}
   </div>
   const playButton = (item) => <Button size="small" color="primary"
     startIcon={<PlayArrowIcon />} disabled={playing !== null || !records[item.id]}
@@ -218,11 +244,12 @@ export default function RecentlyPlayed({ type }) {
         {items.map((item) => <Card key={item.id}><CardContent style={{ padding: 10 }}>
           <a href={url(item)} style={{ color: 'inherit', textDecoration: 'none' }}>
             <div style={{ width: '100%', aspectRatio: '1 / 1', overflow: 'hidden', borderRadius: 5,
-              background: 'rgba(128,128,128,.12)' }}>
+              background: 'rgba(128,128,128,.12)', position: 'relative' }}>
               {coverRecord(item) ? <Artwork record={coverRecord(item)} square
                 className="experimental-recent-cover" title={title(item)} /> : isCatalogue(item) ?
                 <CatalogueCover artist={catalogueArtists[item.id]?.artist}
                   order={catalogueArtists[item.id]?.order} title={title(item)} /> : null}
+              {finishedBadge(item)}
             </div>
             <Typography variant="body2" noWrap title={title(item)} style={{ marginTop: 7 }}>{title(item)}</Typography>
           </a>
@@ -230,7 +257,7 @@ export default function RecentlyPlayed({ type }) {
             {lastPlayed(item)}
           </Typography>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center' }}>
-            {playButton(item)}{removeButton(item)}
+            {playButton(item)}{finishedButton(item)}{removeButton(item)}
           </div>
         </CardContent></Card>)}
       </div>
@@ -248,10 +275,10 @@ export default function RecentlyPlayed({ type }) {
             <TableCell><a href={url(item)} style={{ display: 'block', width: 44, height: 44 }}>
               {cover(item, 44)}</a></TableCell>
             <TableCell><a href={url(item)} style={{ color: 'inherit', textDecoration: 'none' }}>
-              {title(item)}</a></TableCell>
+              {title(item)}{item.finished ? <span style={{ marginLeft: 8, color: "#71e59a" }} title="Finished"><CheckCircleIcon fontSize="small" /></span> : null}</a></TableCell>
             {type === 'album' && <TableCell>{records[item.id]?.albumArtist || records[item.id]?.artist || '—'}</TableCell>}
             <TableCell>{lastPlayed(item)}</TableCell>
-            <TableCell align="right">{playButton(item)} {removeButton(item)}</TableCell>
+            <TableCell align="right">{playButton(item)} {finishedButton(item)} {removeButton(item)}</TableCell>
           </TableRow>)}</TableBody>
         </Table>
       </TableContainer>
